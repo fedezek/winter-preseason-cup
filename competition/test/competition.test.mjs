@@ -55,6 +55,24 @@ test("La build pubblica include le tabelle condivise per home, statistiche e ros
   }
 });
 
+test("La build pubblica include la grafica e le tabelle del tabellino", async () => {
+  const home = await worker.fetch(new Request(origin), env);
+  const html = await home.text();
+  for (const [filename, checks] of [
+    ["cup-public.js", [/createTHead\(\)/, /match-sheet-board/, /match-sheet-events/, /match-sheet-lane-title/]],
+    ["competition.css", [/\.match-sheet-board\s*\{/, /\.match-sheet-events\s*\{/, /\.match-sheet-lanes\s*\{/]],
+  ]) {
+    const source = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+      .map(([, value]) => new URL(value, origin))
+      .find((url) => url.pathname === "/" + filename);
+    assert.ok(source?.search, filename + " deve essere caricato con una versione");
+    const asset = await worker.fetch(new Request(source), env);
+    assert.equal(asset.status, 200);
+    const contents = await asset.text();
+    for (const check of checks) assert.match(contents, check);
+  }
+});
+
 test("Winter del 22 novembre: bozza, vittoria, pareggio, eventi, correzione, cronologia e ripristino staging", async () => {
   const DB = fixtureDatabase();
   const request = connection(DB);
