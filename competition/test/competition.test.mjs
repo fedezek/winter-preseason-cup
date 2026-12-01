@@ -32,6 +32,29 @@ const publicPath = api + "pubblico";
 const management = api + "gestione";
 const report = api + "referto";
 
+test("La build pubblica include le tabelle condivise per home, statistiche e rose", async () => {
+  for (const [path, mount] of [
+    ["/", /data-competition-stats="summary"/],
+    ["/statistiche.html", /data-competition-stats/],
+    ["/rose.html", /data-team-stats-content/],
+  ]) {
+    const response = await worker.fetch(new Request(origin + path), env);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, mount);
+    assert.doesNotMatch(html, /<meta name="cup-api"/);
+    for (const [filename, mime] of [["statistics.js", "text/javascript"], ["statistics.css", "text/css"]]) {
+      const source = [...html.matchAll(/(?:src|href)="([^"]+)"/g)]
+        .map(([, value]) => new URL(value, origin))
+        .find((url) => url.pathname === "/" + filename);
+      assert.ok(source, path + " deve caricare " + filename);
+      const asset = await worker.fetch(new Request(source), env);
+      assert.equal(asset.status, 200);
+      assert.ok(asset.headers.get("Content-Type").startsWith(mime));
+    }
+  }
+});
+
 test("Winter del 22 novembre: bozza, vittoria, pareggio, eventi, correzione, cronologia e ripristino staging", async () => {
   const DB = fixtureDatabase();
   const request = connection(DB);

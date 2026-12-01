@@ -1,6 +1,7 @@
 (() => {
   const page = document.querySelector("[data-competition-stats]");
   const roster = document.querySelector("[data-team-stats]");
+  const isSummary = page?.dataset.competitionStats === "summary";
   if (!page && !roster) return;
 
   const { teams, matches } = tournament;
@@ -50,7 +51,7 @@
     return totals;
   }
 
-  function makeTable(title, headers, rows) {
+  function makeTable(title, headers, rows, { labelColumn = 0, emptyMessage = "Nessun dato registrato." } = {}) {
     const scroller = node("div", undefined, "stats-scroll");
     const table = node("table", undefined, "stats-table");
     scroller.tabIndex = 0;
@@ -58,9 +59,10 @@
     scroller.setAttribute("aria-label", title);
     const caption = node("caption", title, "stats-sr");
     const head = table.createTHead().insertRow();
-    for (const [text, label] of headers) {
+    for (const [index, [text, label]] of headers.entries()) {
       const th = node("th", text);
       th.scope = "col";
+      if (index === labelColumn) th.className = "stats-label";
       if (label && label !== text) {
         th.title = label;
         th.setAttribute("aria-label", label);
@@ -68,12 +70,20 @@
       head.append(th);
     }
     const body = table.createTBody();
+    if (!rows.length) {
+      const empty = node("td", emptyMessage, "stats-table-empty");
+      empty.colSpan = headers.length;
+      body.insertRow().append(empty);
+    }
     for (const row of rows) {
       const tr = body.insertRow();
       if (row.selected) tr.className = "stats-selected";
       for (const [index, value] of row.cells.entries()) {
-        const cell = node(index === row.labelColumn ? "th" : "td");
-        if (index === row.labelColumn) cell.scope = "row";
+        const cell = node(index === labelColumn ? "th" : "td");
+        if (index === labelColumn) {
+          cell.scope = "row";
+          cell.className = "stats-label";
+        }
         cell.append(value);
         tr.append(cell);
       }
@@ -127,7 +137,7 @@
         const label = node("span", undefined, "stats-team-label");
         label.append(link, node("small", "Girone " + group));
         const values = metrics.map(([key]) => key === "difference" ? signed(totals[key]) : totals[key]);
-        return { labelColumn: 0, cells: [label, ...values.map(String)] };
+        return { cells: [label, ...values.map(String)] };
       });
     section.append(makeTable("Rendimento di tutte le squadre", [["Squadra"], ...metrics.map(([, label, title]) => [label, title])], rows));
     section.append(node("p", "I conteggi includono le partite omologate. Per vittorie, pareggi e sconfitte vale il punteggio prima dei rigori di spareggio.", "stats-note"));
@@ -155,12 +165,8 @@
       for (const [id, button] of buttons) button.setAttribute("aria-pressed", String(id === key));
       const list = players.filter((p) => view.score(p).some((v) => v > 0))
         .sort((a, b) => compareScores(view.score(a), view.score(b)) || byName.compare(a.name, b.name));
-      if (!list.length) {
-        const message = { goals: "Nessun gol registrato.", assists: "Nessun assist registrato.", cards: "Nessun cartellino registrato." };
-        content.replaceChildren(showEmpty(message[key]));
-        return;
-      }
       const ranked = key !== "cards";
+      const emptyMessage = { goals: "Nessun gol registrato.", assists: "Nessun assist registrato.", cards: "Nessun cartellino registrato." };
       let position = 0;
       const rows = list.map((player, index) => {
         if (!index || compareScores(view.score(player), view.score(list[index - 1]))) position = index + 1;
@@ -168,11 +174,15 @@
         label.append(teamId ? node("span", player.name) : teamLink(player.team, player.name, player.id));
         if (!teamId) label.append(node("small", teams[player.team]?.name ?? player.team));
         return {
-          selected: player.id === selectedPlayer, labelColumn: ranked ? 1 : 0,
+          selected: player.id === selectedPlayer,
           cells: [...(ranked ? [String(position)] : []), label, ...view.values(player).map(String)],
         };
       });
-      content.replaceChildren(makeTable(view.label, [...(ranked ? [["#", "Posizione"]] : []), ["Giocatore"], ...view.columns], rows));
+      const headers = [...(ranked ? [["#", "Posizione"]] : []), ["Giocatore"], ...view.columns];
+      content.replaceChildren(makeTable(view.label, headers, rows, {
+        labelColumn: ranked ? 1 : 0,
+        emptyMessage: emptyMessage[key],
+      }));
     }
 
     for (const [key, view] of Object.entries(views)) {
@@ -190,10 +200,6 @@
 
   function resultsPanel(form) {
     const section = panel("Risultati della squadra");
-    if (!form.length) {
-      section.append(showEmpty("Nessuna partita omologata per questa squadra."));
-      return section;
-    }
     const rows = form.map((match) => {
       const fixture = fixtures.get(match.id);
       const day = fixture ? date.format(new Date(fixture.date + "T12:00:00Z")) : "—";
@@ -201,15 +207,34 @@
       const chip = node("span", outcome[0], "stats-outcome stats-outcome-" + outcome[0].toLowerCase());
       chip.title = outcome[1];
       chip.setAttribute("aria-label", outcome[1]);
-      return { labelColumn: 1, cells: [day, teams[match.opponent]?.name ?? match.opponent, match.goals + "–" + match.against, chip] };
+      return { cells: [day, teams[match.opponent]?.name ?? match.opponent, match.goals + "–" + match.against, chip] };
     });
-    section.append(makeTable("Risultati della squadra", [["Data"], ["Avversaria"], ["Ris.", "Risultato"], ["Esito"]], rows));
+    section.append(makeTable("Risultati della squadra", [["Data"], ["Avversaria"], ["Ris.", "Risultato"], ["Esito"]], rows, {
+      labelColumn: 1,
+      emptyMessage: "Nessuna partita omologata per questa squadra.",
+    }));
+    return section;
+  }
+
+  function selectedPlayerPanel(player) {
+    const section = panel("Riepilogo giocatore");
+    section.append(makeTable("Riepilogo giocatore", [
+      ["Giocatore"], ["Gol"], ["Assist"], ["Gialli", "Ammonizioni"], ["Rossi", "Espulsioni"],
+    ], [{ cells: [player.name, player.goals, player.assists, player.yellow, player.red].map(String) }]));
     return section;
   }
 
   function renderPage(data) {
     if (!data) {
-      page.replaceChildren(showEmpty("Statistiche momentaneamente indisponibili."));
+      const status = showEmpty("Statistiche momentaneamente indisponibili.");
+      status.setAttribute("role", "status");
+      page.replaceChildren(status);
+      return;
+    }
+    const overview = node("div", undefined, "stats-overview");
+    overview.append(teamsPanel(data), playersPanel(data.stats.players));
+    if (isSummary) {
+      page.replaceChildren(overview);
       return;
     }
     const reports = Object.values(data.reports);
@@ -218,10 +243,7 @@
       ["Gol segnati", reports.reduce((n, report) => n + report.score[0] + report.score[1], 0)],
       ["Assist registrati", data.stats.players.reduce((n, player) => n + player.assists, 0)],
     ]);
-    const note = showEmpty("Le statistiche individuali si aggiorneranno con i primi referti omologati.");
-    const overview = node("div", undefined, "stats-overview");
-    overview.append(teamsPanel(data), playersPanel(data.stats.players));
-    page.replaceChildren(totals, ...(!reports.length ? [note] : []), overview);
+    page.replaceChildren(totals, overview);
   }
 
   function renderRoster(data) {
@@ -242,15 +264,14 @@
     const selected = players.find((p) => p.id === url.searchParams.get("giocatore"));
     const numbers = metrics.filter(([key]) => key !== "difference")
       .map(([key, , label]) => [label, totals[key]]);
-    const selectedLine = selected ? [showEmpty(selected.name + " · " + selected.goals + " gol · "
-      + selected.assists + " assist · " + selected.yellow + " gialli · " + selected.red + " rossi")] : [];
     const grid = node("div", undefined, "stats-grid");
     grid.append(resultsPanel(totals.form), playersPanel(players, id, selected?.id));
-    content.replaceChildren(leadNumbers(numbers), ...selectedLine, grid);
+    content.replaceChildren(leadNumbers(numbers), ...(selected ? [selectedPlayerPanel(selected)] : []), grid);
     if (url.hash === "#statistiche") roster.scrollIntoView({ block: "start" });
   }
 
   window.cupPublic.response.then((data) => {
+    if (data?.tournament !== "winter" || !data.stats) data = null;
     if (page) renderPage(data);
     if (roster) {
       renderRoster(data);
