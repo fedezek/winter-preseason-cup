@@ -33,6 +33,13 @@ function standings(group, tournament) {
   ];
   function orderTies(tied, criterion) {
     if (tied.length < 2 || criterion === criteria.length) return [tied];
+    // At the disciplinary tiebreak, honor an official resolution of this exact tied subset.
+    // Do not fabricate individual card counts or a penalty shootout.
+    const confirmed = tournament.confirmedTieOrder?.[group];
+    if (complete && criterion === 3 && confirmed?.length === tied.length
+        && tied.every((row) => confirmed.includes(row.id))) {
+      return confirmed.map((id) => [tied.find((row) => row.id === id)]);
+    }
     const value = criteria[criterion];
     if (tied.some((row) => value(row) === null)) return [tied];
     const buckets = new Map();
